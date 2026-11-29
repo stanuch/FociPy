@@ -45,13 +45,13 @@ COMMAND OPTIONS
 
 EXAMPLES
   # List merged FRAP series, frame counts, pixel sizes, and laser ROI coordinates
-  focipy info "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 25uJ.lif"
+  focipy info data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif
 
   # View series 4 in Napari (or Matplotlib fallback) with laser crosshair and ROI circle
-  focipy view "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 25uJ.lif" -s 4
+  focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif -s 4
 
   # View a series by experiment label using the Matplotlib slider interface
-  focipy view "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 12uJ.lif" \\
+  focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif \\
       -s "12uJ_05" --backend matplotlib
 
   # Generate a CSV inventory of all timelapse series across data/raw
@@ -115,12 +115,12 @@ def _build_parser() -> tuple[
         ),
         epilog=(
             "EXAMPLES\n"
-            '  focipy info "data/raw/XRCC1/2026_02_26/'
-            '2026_02_26 HeLa mRFP-XRCC1 12uJ.lif"\n'
-            '  focipy info "data/raw/53BP1/2026_05_06/'
-            '20260506_mCH-53BP1 HeLa.lif" --timelapse-only\n'
-            '  focipy info "data/raw/XRCC1/2026_02_26/'
-            '2026_02_26 HeLa mRFP-XRCC1 25uJ.lif" --no-merge'
+            "  focipy info data/raw/XRCC1/2026-02-26/"
+            "2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif\n"
+            "  focipy info data/raw/53BP1/2026-05-06/"
+            "2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2s.lif --timelapse-only\n"
+            "  focipy info data/raw/XRCC1/2026-02-26/"
+            "2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif --no-merge"
         ),
         formatter_class=fmt,
     )
@@ -155,12 +155,12 @@ def _build_parser() -> tuple[
         ),
         epilog=(
             "EXAMPLES\n"
-            '  focipy view "data/raw/XRCC1/2026_02_26/'
-            '2026_02_26 HeLa mRFP-XRCC1 12uJ.lif" -s 3\n'
-            '  focipy view "data/raw/XRCC1/2026_02_26/'
-            '2026_02_26 HeLa mRFP-XRCC1 12uJ.lif" -s "12uJ_05"\n'
-            '  focipy view "data/raw/53BP1/2026_05_06/'
-            '20260506_mCH-53BP1 HeLa.lif" -s 2 --backend matplotlib'
+            "  focipy view data/raw/XRCC1/2026-02-26/"
+            "2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s 3\n"
+            "  focipy view data/raw/XRCC1/2026-02-26/"
+            '2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s "12uJ_05"\n'
+            "  focipy view data/raw/53BP1/2026-05-06/"
+            "2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2s.lif -s 2 --backend matplotlib"
         ),
         formatter_class=fmt,
     )

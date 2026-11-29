@@ -16,7 +16,9 @@ from focipy.io_utils import (
     save_image,
 )
 
-RAW_12UJ_PATH = Path("data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 12uJ.lif")
+RAW_12UJ_PATH = Path(
+    "data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif"
+)
 
 
 def _build_synthetic_lif_bytes(xml_text: str) -> bytes:
