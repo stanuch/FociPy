@@ -33,8 +33,10 @@ COMMAND OPTIONS
     --no-merge               Do not merge FRAP Series with FRAP Pb2/Pb3 phases
 
   focipy view <file.lif>
-    -s, --series SERIES      Series index (e.g. 4) or name (e.g. '25uJ_01')
-    -c, --config FILE        YAML config path (reads kinetics.roi_radius_um)
+    -s, --series SERIES ...  One or more series indices/names (e.g. -s 3 9 14 or 3,9,14)
+    --grid                   Display multiple selected series side-by-side in a grid
+    --include-static         Include single-frame static images (T = 1) in browser
+    -c, --config FILE        YAML config path (reads roi_radius_um, protein_channel)
     --backend BACKEND        Viewer backend: auto, napari, matplotlib [auto]
     --no-merge               Do not merge FRAP Series with FRAP Pb2/Pb3 phases
 
@@ -47,10 +49,14 @@ EXAMPLES
   # List merged FRAP series, frame counts, pixel sizes, and laser ROI coordinates
   focipy info data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif
 
-  # View series 4 in Napari (or Matplotlib fallback) with laser crosshair and ROI circle
-  focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif -s 4
+  # Browse all timelapse series in one window (thumbnail gallery, '[' / ']' keys)
+  focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif
 
-  # View a series by experiment label using the Matplotlib slider interface
+  # Compare multiple series side-by-side in a grid layout
+  focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif \\
+      -s 3 9 14 --grid
+
+  # Open directly on a specific series (with browser still available for Prev/Next)
   focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif \\
       -s "12uJ_05" --backend matplotlib
 
@@ -148,17 +154,18 @@ def _build_parser() -> tuple[
         "view",
         help="Launch interactive timelapse viewer (Napari or Matplotlib)",
         description=(
-            "Load a timelapse series from a Leica .lif file and open an interactive\n"
-            "viewer with overlaid laser target crosshairs (+) and circular ROI\n"
-            "measurement regions. Uses Napari when installed, falling back to an\n"
-            "interactive Matplotlib time-slider window."
+            "Load one or multiple timelapse series from a Leica .lif file and open an\n"
+            "interactive viewer with laser target crosshairs (+) and physical ROI\n"
+            "circles. Without -s, opens a series browser that keeps one series in\n"
+            "memory at a time (thumbnail gallery, Prev/Next buttons, '[' / ']' keys).\n"
+            "Use --grid to compare multiple series side-by-side."
         ),
         epilog=(
             "EXAMPLES\n"
             "  focipy view data/raw/XRCC1/2026-02-26/"
-            "2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s 3\n"
+            "2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif\n"
             "  focipy view data/raw/XRCC1/2026-02-26/"
-            '2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s "12uJ_05"\n'
+            "2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s 3 9 14 --grid\n"
             "  focipy view data/raw/53BP1/2026-05-06/"
             "2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2s.lif -s 2 --backend matplotlib"
         ),
@@ -170,9 +177,23 @@ def _build_parser() -> tuple[
     view_parser.add_argument(
         "-s",
         "--series",
+        nargs="+",
         default=None,
         metavar="SERIES",
-        help="Series index (e.g. 4) or name substring (e.g. '25uJ_01')",
+        help=(
+            "One or more series indices/names (e.g. -s 3, -s 3 9 14, or -s 3,9,14). "
+            "Omit to browse all timelapse series in the file."
+        ),
+    )
+    view_parser.add_argument(
+        "--grid",
+        action="store_true",
+        help="Display multiple selected series side-by-side in a grid layout",
+    )
+    view_parser.add_argument(
+        "--include-static",
+        action="store_true",
+        help="Include single-frame static images (T = 1) in the series browser",
     )
     view_parser.add_argument(
         "-c",
@@ -180,7 +201,7 @@ def _build_parser() -> tuple[
         type=Path,
         default=None,
         metavar="FILE",
-        help="Path to YAML configuration file (reads kinetics.roi_radius_um)",
+        help="Path to YAML config file (reads roi_radius_um and protein_channel)",
     )
     view_parser.add_argument(
         "--backend",
@@ -268,20 +289,16 @@ def main() -> None:
             merge_pb_series=not args.no_merge,
         )
     elif args.command == "view":
-        cfg = (
-            PipelineConfig.from_yaml(args.config)
-            if args.config
-            else PipelineConfig.from_yaml()
-        )
-        series_arg: int | str | None = args.series
-        if isinstance(series_arg, str) and series_arg.isdigit():
-            series_arg = int(series_arg)
+        cfg = PipelineConfig.from_yaml(args.config)
         view_lif_series(
             args.path,
-            series=series_arg,
+            series=args.series,
             roi_radius_um=cfg.kinetics.roi_radius_um,
             backend=args.backend,
             merge_pb_series=not args.no_merge,
+            grid=args.grid,
+            include_static=args.include_static,
+            protein_channel=cfg.protein_channel,
         )
     elif args.command == "catalog":
         df = catalog_lif_files(

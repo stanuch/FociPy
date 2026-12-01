@@ -99,7 +99,7 @@ $$I_{\text{norm}}(t) = \frac{I_{\text{foci}}(t) - I_{\text{bg}}(t)}{I_{\text{nuc
 All analysis parameters are encapsulated in `PipelineConfig` (composed of `SegmentationConfig`, `KineticsConfig`, `PreprocessingConfig`, and `OutputConfig`) backed by `config/default_config.yaml`. Every pipeline run serializes a timestamped copy of the active `PipelineConfig` (`cfg.to_yaml(output_dir / "config_used.yaml")`) alongside output tables and figures, ensuring full parameter provenance. Input file integrity can be verified via SHA-256 digests (`compute_file_hash`).
 
 ### 7.2 Dataset Inventory Cataloging (`catalog_lif_files`)
-`focipy.io_utils.catalog_lif_files()` recursively scans raw data directories (`data/raw`) and compiles a 38-column CSV table (`data/processed/raw_series_catalog.csv`) capturing protein group, acquisition date/time, merged series indices, dimensions, frame counts per phase, pixel size, field of view, phase intervals (`pb1_interval_s`, `pb2_interval_s`), number of irradiated cells, laser coordinates, bleach duration, laser wavelengths/powers, PMT detector gain, emission band, zoom, and protocol completion status.
+`focipy.io_utils.catalog_lif_files()` recursively scans raw data directories (`data/raw`) and compiles a 46-column CSV table (`data/processed/raw_series_catalog.csv`) capturing protein group, acquisition date/time, merged series indices, dimensions, frame counts per phase, pixel size, field of view, phase intervals (`pb1_interval_s`, `pb2_interval_s`), number of irradiated cells, laser coordinates, bleach duration, laser wavelengths/powers, PMT detector gain, emission band, zoom, and protocol completion status.
 
 ---
 

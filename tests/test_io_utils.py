@@ -1,4 +1,4 @@
-"""Unit and integration tests for FociPy LIF metadata parsing and image I/O."""
+"""Unit and integration tests for LIF metadata parsing and image I/O."""
 
 import struct
 from pathlib import Path
@@ -10,6 +10,7 @@ from focipy.io_utils import (
     compute_file_hash,
     extract_lif_xml,
     find_images,
+    find_series,
     load_image,
     load_lif_series,
     parse_lif_metadata,
@@ -93,20 +94,34 @@ def test_parse_synthetic_lif_frap_and_pb2_merge(tmp_path: Path) -> None:
     assert len(merged_list) == 1
     meta = merged_list[0]
 
-    # 5 klatek z FRAP Series01 + 3 klatki z FRAP Pb2 Series02 = 8 klatek łącznie
+    # 5 frames from FRAP Series01 + 3 frames from FRAP Pb2 Series02 = 8 total.
     assert meta.is_merged is True
+    assert meta.index_label == "0+1"
     assert meta.size_t == 8
     assert meta.pre_bleach_frames == 2
     assert meta.post_bleach_frames == 6
     assert meta.pixel_size_um == pytest.approx(0.1)
 
-    # Przesunięcie +5.12 µm przy polu 51.2 µm (512 px) -> 256 + 51.2 = 307.2 px
+    # +5.12 µm offset in a 51.2 µm (512 px) FOV -> 256 + 51.2 = 307.2 px.
     assert len(meta.laser_coordinates) == 1
     roi = meta.laser_coordinates[0]
     assert roi.name == "ROI1"
     assert roi.x_px == pytest.approx(307.2, abs=0.1)
     assert roi.y_px == pytest.approx(204.8, abs=0.1)
     assert roi.duration_ms == 264.0
+
+    # Lookup works by main index, merged sub-series index, parent name, and substring.
+    assert find_series(merged_list, 0) == [meta]
+    assert find_series(merged_list, 1) == [meta]
+    assert find_series(merged_list, "12uJ_cell01") == [meta]
+    assert find_series(merged_list, "Pb2") == [meta]
+
+
+def test_invalid_lif_header_raises(tmp_path: Path) -> None:
+    bad_file = tmp_path / "corrupt.lif"
+    bad_file.write_bytes(b"not a lif file header")
+    with pytest.raises(ValueError, match="magic bytes"):
+        extract_lif_xml(bad_file)
 
 
 def test_tiff_io_and_hash(tmp_path: Path) -> None:
@@ -121,10 +136,15 @@ def test_tiff_io_and_hash(tmp_path: Path) -> None:
     assert len(compute_file_hash(tif_path)) == 64
     assert find_images(tmp_path) == [tif_path]
 
+    lif_stub = tmp_path / "dummy.lif"
+    lif_stub.write_bytes(b"")
+    with pytest.raises(ValueError, match="load_lif_series"):
+        load_image(lif_stub)
+
 
 @pytest.mark.skipif(
     not RAW_12UJ_PATH.exists(),
-    reason="Pominięto test integracyjny: brak pliku surowego w data/raw/",
+    reason="Integration test skipped: missing raw .lif file in data/raw/",
 )
 def test_real_lif_file_parsing_and_loading() -> None:
     series_list = parse_lif_metadata(
@@ -133,13 +153,12 @@ def test_real_lif_file_parsing_and_loading() -> None:
     assert len(series_list) >= 15
 
     first = series_list[0]
-    # Seria 12uJ_01_02 składa się z 23 klatek (FRAP) + 2 klatek (Pb2) = 25 klatek
+    # Series 12uJ_01_02 consists of 23 frames (FRAP) + 2 frames (Pb2) = 25 frames.
     assert first.parent_name == "12uJ_01_02"
     assert first.size_t == 25
     assert first.pre_bleach_frames == 3
     assert len(first.laser_coordinates) == 2
 
-    # Wczytanie pikseli i sprawdzenie kształtu (T, C, Y, X)
     frames, meta = load_lif_series(RAW_12UJ_PATH, series="12uJ_01_02")
     assert frames.shape == (25, 2, 512, 512)
     assert meta.size_t == 25

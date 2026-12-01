@@ -1,8 +1,10 @@
 """Pipeline configuration for FociPy.
 
-Centralized configuration for all pipeline parameters using physical spatial
-units (µm and µm²) so identical settings work across different resolutions
-(256×256, 512×512, 1024×1024) and optical zoom levels.
+Spatial parameters are given in physical units (µm, µm²) and converted to
+pixels per image, so one config works for any resolution or zoom.
+
+So far only `protein_channel` and `kinetics.roi_radius_um` are used (by the
+viewer). The other sections describe the planned analysis pipeline.
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ from typing import Any
 
 import yaml
 
+# Resolves to <repo>/config/default_config.yaml. Exists only when running from
+# a source checkout (e.g. `pip install -e .`), not from an installed wheel.
 DEFAULT_CONFIG_PATH = (
     Path(__file__).resolve().parent.parent.parent / "config" / "default_config.yaml"
 )
@@ -114,35 +118,36 @@ class PipelineConfig:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PipelineConfig:
-        """Create a PipelineConfig instance from a dictionary."""
+        """Build a config from a nested dict; unknown keys raise `TypeError`."""
         if not data:
             return cls()
 
-        data_copy = dict(data)
-        seg_data = data_copy.pop("segmentation", {}) or {}
-        kin_data = data_copy.pop("kinetics", {}) or {}
-        prep_data = data_copy.pop("preprocessing", {}) or {}
-        out_data = data_copy.pop("output", {}) or {}
-
+        top_level = dict(data)
         return cls(
-            segmentation=SegmentationConfig(**seg_data),
-            kinetics=KineticsConfig(**kin_data),
-            preprocessing=PreprocessingConfig(**prep_data),
-            output=OutputConfig(**out_data),
-            **data_copy,
+            segmentation=SegmentationConfig(
+                **(top_level.pop("segmentation", None) or {})
+            ),
+            kinetics=KineticsConfig(**(top_level.pop("kinetics", None) or {})),
+            preprocessing=PreprocessingConfig(
+                **(top_level.pop("preprocessing", None) or {})
+            ),
+            output=OutputConfig(**(top_level.pop("output", None) or {})),
+            **top_level,
         )
 
     @classmethod
-    def from_yaml(cls, path: str | Path = DEFAULT_CONFIG_PATH) -> PipelineConfig:
+    def from_yaml(cls, path: str | Path | None = None) -> PipelineConfig:
         """Load configuration from a YAML file.
 
         Args:
-            path: Path to the YAML configuration file. Defaults to
-                ``config/default_config.yaml``.
-
-        Returns:
-            PipelineConfig instance populated with values from the YAML file.
+            path: YAML file to read. If omitted, `config/default_config.yaml`
+                from the repository is used, or the built-in defaults when
+                that file is not available.
         """
+        if path is None:
+            if not DEFAULT_CONFIG_PATH.exists():
+                return cls()
+            path = DEFAULT_CONFIG_PATH
         path = Path(path)
         if not path.exists():
             raise FileNotFoundError(f"Configuration file not found: {path}")
@@ -153,19 +158,18 @@ class PipelineConfig:
         return cls.from_dict(data)
 
     def to_yaml(self, path: str | Path) -> Path:
-        """Save configuration to a YAML file (e.g. alongside analysis results).
+        """Save the configuration as YAML (e.g. next to analysis results).
 
         Args:
-            path: Destination file path or directory. If a directory is passed,
-                saves as ``config.yaml`` inside that directory.
+            path: Destination file, or a directory (existing, or any path
+                without a suffix), in which case `config.yaml` is written there.
 
         Returns:
-            Path to the written YAML file.
+            Path of the written file.
         """
         path = Path(path)
-        if path.is_dir() or path.suffix.lower() not in {".yaml", ".yml"}:
-            if path.suffix == "":
-                path = path / "config.yaml"
+        if path.is_dir() or not path.suffix:
+            path = path / "config.yaml"
 
         path.parent.mkdir(parents=True, exist_ok=True)
 

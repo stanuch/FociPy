@@ -41,7 +41,7 @@ focipy --version          # Show installed FociPy version
 
 ## 3. Data Preparation & Dataset Cataloging (`focipy catalog`)
 
-Place raw Leica `.lif` files under `data/raw/` (for example grouped by protein and experiment date, such as `data/raw/XRCC1/2026_02_26/*.lif` and `data/raw/53BP1/2026_06_11/*.lif`).
+Place raw Leica `.lif` files under `data/raw/` (for example grouped by protein and experiment date, such as `data/raw/XRCC1/2026-02-26/*.lif` and `data/raw/53BP1/2026-06-11/*.lif`).
 
 To scan the entire `data/raw/` directory and generate a comprehensive CSV summary table of all timelapse series:
 
@@ -75,13 +75,13 @@ focipy catalog data/raw -o data/processed/raw_series_catalog.csv
 
 ```bash
 # List all non-snapshot series (with FRAP + Pb2 automatically merged)
-focipy info "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 25uJ.lif"
+focipy info data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif
 
 # Show only multi-frame timelapse series
-focipy info "data/raw/53BP1/2026_05_06/20260506_mCH-53BP1 HeLa.lif" --timelapse-only
+focipy info data/raw/53BP1/2026-05-06/2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2s.lif --timelapse-only
 
 # Inspect raw unmerged sub-series and include Snapshot screenshots
-focipy info "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 25uJ.lif" \
+focipy info data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif \
     --no-merge --include-snapshots
 ```
 
@@ -89,18 +89,19 @@ focipy info "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 25uJ.lif" \
 
 `focipy view` loads the `(T, C, Y, X)` timelapse series (concatenating `FRAP Series` and `FRAP Pb2`/`Pb3` automatically) and overlays:
 - Green crosshairs (`+`) at every laser microirradiation point (`ROI1..N`),
-- Dashed circular ROI boundaries (`roi_radius_px` from config),
+- Dashed circular ROI boundaries (`roi_radius_um` from config),
 - Real-time frame timestamp $t$ and protocol phase (`PRE-BLEACH`, `POST-BLEACH (Pb1)`, `POST-BLEACH (Pb2)`).
 
 ```bash
-# View series by index (uses Napari if installed, otherwise Matplotlib slider)
-focipy view "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 25uJ.lif" -s 4
+# Browse all timelapse series in one window (thumbnail gallery + Prev/Next)
+focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif
 
-# View series by experiment folder name or substring
-focipy view "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 12uJ.lif" -s "12uJ_05"
+# View series by experiment folder name or compare multiple series in a grid
+focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s "12uJ_05"
+focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s 3 9 14 --grid
 
 # Force Matplotlib backend and use a custom config YAML for ROI radius
-focipy view "data/raw/53BP1/2026_05_06/20260506_mCH-53BP1 HeLa.lif" \
+focipy view data/raw/53BP1/2026-05-06/2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2s.lif \
     -s 2 --backend matplotlib -c config/default_config.yaml
 ```
 
@@ -110,7 +111,7 @@ focipy view "data/raw/53BP1/2026_05_06/20260506_mCH-53BP1 HeLa.lif" \
 from focipy.io_utils import catalog_lif_files, load_lif_series, parse_lif_metadata
 from focipy.visualization import view_lif_series
 
-lif_path = "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 25uJ.lif"
+lif_path = "data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif"
 
 # 1. Fast XML metadata parsing (~5 ms, no pixel data loaded)
 series_meta = parse_lif_metadata(lif_path, only_timelapse=True)
@@ -122,7 +123,7 @@ frames, meta = load_lif_series(lif_path, series="25uJ_01")
 print(frames.shape, meta.total_duration_s)
 
 # 3. Open interactive viewer
-view_lif_series(lif_path, series=4, roi_radius_px=15)
+view_lif_series(lif_path, series=4, roi_radius_um=1.0)
 ```
 
 ---
@@ -138,7 +139,7 @@ from focipy.config import PipelineConfig
 cfg = PipelineConfig.from_yaml()
 
 # Override parameters for a specific experiment and save provenance copy
-cfg.kinetics.roi_radius_px = 12
+cfg.kinetics.roi_radius_um = 1.5
 cfg.to_yaml("data/processed/run_01/config_used.yaml")
 ```
 

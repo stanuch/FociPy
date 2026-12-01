@@ -83,11 +83,11 @@ focipy help
 
 ### 2. Inspect Series & Laser Coordinates in a `.lif` File (`focipy info`)
 ```bash
-focipy info "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 12uJ.lif" --timelapse-only
+focipy info data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif --timelapse-only
 ```
 Example output:
 ```text
-=== 2026_02_26 HeLa mRFP-XRCC1 12uJ.lif (18 series) ===
+=== 2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif (18 series) ===
    Idx | Name                           | Shape (T,C,Y,X)   | Dur [s] | Pixel [µm] | Pre | Laser ROIs
 --------------------------------------------------------------------------------------------------------
    3+4 | 12uJ_01_02/FRAP Series02       | (25,2,512,512)    |   291.6 | 0.0601     |   3 | ROI1(296,194), ROI2(360,268)
@@ -97,19 +97,22 @@ Example output:
 
 ### 3. Interactive Visualization in Napari or Matplotlib (`focipy view`)
 ```bash
-# Open series by index or experiment name in Napari (with live HUD & µm scale bar)
-focipy view "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 12uJ.lif" -s 3
-focipy view "data/raw/XRCC1/2026_02_26/2026_02_26 HeLa mRFP-XRCC1 12uJ.lif" -s "12uJ_05"
+# Browse all timelapse series in one window (thumbnail gallery & '[' / ']' keys)
+focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif
+
+# Open on a specific series by index or experiment name, or compare in a grid
+focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s "12uJ_05"
+focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s 3 9 14 --grid
 
 # Force the lightweight Matplotlib slider viewer
-focipy view "data/raw/53BP1/2026_05_06/20260506_mCH-53BP1 HeLa.lif" -s 2 --backend matplotlib
+focipy view data/raw/53BP1/2026-05-06/2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2s.lif -s 2 --backend matplotlib
 ```
 
 ### 4. Build a Full Dataset Manifest (`focipy catalog`)
 ```bash
-# Scan all .lif files in data/raw/ and export a comprehensive CSV catalog
+# Scan all timelapse series in data/raw/ and export a CSV catalog
 focipy catalog
-focipy catalog data/raw --timelapse-only -o data/processed/timelapse_catalog.csv
+focipy catalog data/raw --include-static -o data/processed/all_series_catalog.csv
 ```
 
 ## Experimental Context
