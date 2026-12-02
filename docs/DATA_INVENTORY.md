@@ -1,8 +1,8 @@
 # Raw Microscopy Data Inventory (`data/raw/`)
 
-- **Last updated:** 2026-11-25
+- **Last updated:** 2026-12-01
 - **Total files:** 35 (33 Leica `.lif` files, 2 Leica `.maf` stage-position files; ~21 GB total)
-- **Indexed timelapse series:** 296 (exported to `data/processed/raw_series_catalog.csv`)
+- **Indexed timelapse series:** 296 (exported to `data/processed/catalog_raw.csv`)
 - **Microscope:** Leica TCS SP5 (LAS AF), 8-bit acquisition
 
 ---

@@ -43,20 +43,24 @@ focipy --version          # Show installed FociPy version
 
 Place raw Leica `.lif` files under `data/raw/` (for example grouped by protein and experiment date, such as `data/raw/XRCC1/2026-02-26/*.lif` and `data/raw/53BP1/2026-06-11/*.lif`).
 
-To scan the entire `data/raw/` directory and generate a comprehensive CSV summary table of all timelapse series:
+To scan `data/raw/` (or a specific subdirectory / `.lif` file) and generate a CSV summary table of timelapse series:
 
 ```bash
-focipy catalog data/raw -o data/processed/raw_series_catalog.csv
+# Default output is auto-named per target so catalogs do not overwrite each other:
+focipy catalog                          # -> data/processed/catalog_raw.csv
+focipy catalog data/raw/XRCC1           # -> data/processed/catalog_XRCC1.csv
+focipy catalog data/raw/XRCC1/2026-02-26 # -> data/processed/catalog_XRCC1_2026-02-26.csv
+focipy catalog data/raw -o data/processed/custom_catalog.csv
 ```
 
 ### Options
 - `dir` — Root directory (or single `.lif` file) to scan recursively (default: `data/raw`).
-- `-o, --output FILE` — Path to the output CSV file (default: `data/processed/raw_series_catalog.csv`).
+- `-o, --output FILE` — Path to the output CSV file (default: `data/processed/catalog_<target>.csv`, with `_all` suffix when `--include-static` is set).
 - `--include-static` — Include single-frame static preview images (`T = 1`) in addition to multi-frame timelapses.
 - `--no-merge` — Keep `FRAP Series` and `FRAP Pb2`/`Pb3` post-bleach phases as separate rows instead of merging them.
 
-### Key Columns in `raw_series_catalog.csv`
-- `protein_group`, `experiment_date`, `acquisition_datetime`, `file_name`, `full_path`
+### Key Columns in the Catalog CSV
+- `protein_group`, `experiment_date`, `acquisition_time`, `file_name`, `full_path`
 - `series_index`, `merged_indices` (e.g. `4+5`), `phase_frames` (e.g. `23+2`)
 - `series_type` (`FRAP_timelapse`, `timelapse`) and `status`:
   - `complete` — full planned FRAP protocol acquired,
@@ -96,6 +100,9 @@ focipy info data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif 
 # Browse all timelapse series in one window (thumbnail gallery + Prev/Next)
 focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif
 
+# Overlay Stage 2 nuclear, endogenous foci, and background masks in Napari
+focipy view data/raw/53BP1/2026-05-06/2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2s.lif --segment
+
 # View series by experiment folder name or compare multiple series in a grid
 focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s "12uJ_05"
 focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif -s 3 9 14 --grid
@@ -108,10 +115,14 @@ focipy view data/raw/53BP1/2026-05-06/2026-05-06_HeLa_mCherry-53BP1_488nm_FRAP-2
 ### 4.3 Python API
 
 ```python
-from focipy.io_utils import catalog_lif_files, load_lif_series, parse_lif_metadata
+from focipy.config import PipelineConfig
+from focipy.io_utils import load_lif_series, parse_lif_metadata
+from focipy.preprocessing import preprocess_timelapse
+from focipy.segmentation import segment_series
 from focipy.visualization import view_lif_series
 
 lif_path = "data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_25uJ.lif"
+cfg = PipelineConfig.from_yaml()
 
 # 1. Fast XML metadata parsing (~5 ms, no pixel data loaded)
 series_meta = parse_lif_metadata(lif_path, only_timelapse=True)
@@ -122,8 +133,13 @@ for s in series_meta:
 frames, meta = load_lif_series(lif_path, series="25uJ_01")
 print(frames.shape, meta.total_duration_s)
 
-# 3. Open interactive viewer
-view_lif_series(lif_path, series=4, roi_radius_um=1.0)
+# 3. Stage 1 (RAW/AUX split + QC) & Stage 2 (pre-bleach segmentation)
+preproc = preprocess_timelapse(frames, config=cfg, meta=meta)
+seg = segment_series(preproc, config=cfg, laser_coordinates=meta.laser_coordinates)
+print(seg.n_nuclei, seg.roi_assignments, preproc.black_frames.qc_black_frames)
+
+# 4. Open interactive Napari viewer with segmentation overlay
+view_lif_series(lif_path, series=4, show_segmentation=True, config=cfg)
 ```
 
 ---

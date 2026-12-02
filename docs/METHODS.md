@@ -59,31 +59,44 @@ LAS AF overview screenshots (`*Snapshot*`) have uncalibrated pixel units (`Unit=
 
 ---
 
-## 2. Image Preprocessing
+## 2. Image Preprocessing (`preprocessing.py`)
 
-*(Planned — background estimation and optional Gaussian smoothing configured via `PreprocessingConfig`.)*
+Stage 1 (`preprocess_timelapse()`) separates quantitative intensity measurements from image-processing helpers via a strict dual-track architecture (*Never Mutate RAW*):
+
+1. **Read-only measurement track (`raw`):** extracts the fluorescence protein channel (`protein_channel`, default `0`) as an untouched `(T, Y, X)` copy with `write=False`. All subsequent intensity measurements read exclusively from `raw`.
+2. **2D-filtered auxiliary track (`aux`):** builds a `float32` `(T, Y, X)` track strictly for nuclear segmentation and drift registration. Applies an optional 3×3 spatial median filter (`apply_median_aux`) and 2D per-frame Gaussian smoothing configured in physical units (`gaussian_sigma_um` converted to pixels via the series pixel scale). Filtering is never applied along the time axis $T$ so fast kinetic transients are preserved.
+3. **Transmitted-light track (`transmitted`):** preserves `Ch1` (`transmitted_channel`, read-only) when available for downstream axial Z-drift sharpness QC.
+4. **Automated frame-level QC:**
+   - **Detector saturation (`check_saturation`):** flags frames exceeding `saturation_max_fraction` at $I \ge 2^b - 1$ (`qc_saturated`, global or within any binary mask).
+   - **Empty/black frames (`check_black_frames`):** detects all-zero frames (`qc_black_frames`, `first_black_frame`) left by aborted Leica LAS AF acquisitions.
+5. **Pre-bleach reference (`build_pre_bleach_reference`):** computes the pixel-wise median across pre-irradiation `aux` frames (`0 .. pre_bleach_frames - 1`), falling back to frame `0` for post-only recordings.
 
 ---
 
-## 3. Nuclear Segmentation
+## 3. Nuclear, Endogenous Foci & Background Segmentation (`segmentation.py`)
 
-*(Planned — Cellpose and Otsu thresholding configured via `SegmentationConfig`.)*
+Stage 2 (`segment_series()`) performs static pre-bleach segmentation on the `Ch0` pre-bleach reference image (requiring no DAPI nuclear stain):
+
+1. **Pre-existing endogenous foci masking (`detect_endogenous_foci`):** evaluates robust `(median, MAD)` independently per rough connected component and marks compact bright nuclear bodies (e.g., G1 53BP1-NB) above $\text{median} + k \cdot \text{MAD}$ (default $k = 3.5$). Detected spots are Winsorized prior to nuclear thresholding so bright bodies do not skew the nuclear boundary, and stored as `endogenous_mask` for exclusion from free-nucleoplasm estimation.
+2. **Nuclear segmentation (`segment_nuclei_classic` / optional `segment_nuclei_cellpose`):** computes a global Li or Otsu threshold on the 99.5%-clipped reference image, removes small noise specks, fills dark nucleoli (`binary_fill_holes`), applies morphological opening, splits touching nuclei via smoothed Euclidean Distance Transform + Watershed (`min_nucleus_distance_um`), and filters regions by physical area (`min_nucleus_area_um2`–`max_nucleus_area_um2`, default `40–600 µm²`).
+3. **Conservative background mask (`compute_background_mask`):** combines foreground objects with a low-threshold detector ($\text{median} + \max(3.0 \cdot \text{MAD},\; 1.5)$ on integer-scale ADC frames, avoiding MAD collapse on low-offset 8-bit backgrounds), then excludes an exact Euclidean buffer of radius `bg_dilation_um` (default `2.0 µm`) via `distance_transform_edt`. Sets `crowded_fov = True` if less than `5%` of pixels remain as clean background.
+4. **ROI & control nucleus assignment (`assign_rois_to_nuclei`):** maps each Leica `LaserCoordinate` to its containing nucleus, raises `qc_outside_nucleus` or `qc_preexisting_focus_at_roi` when applicable, and identifies un-irradiated non-border `control_nucleus_ids`.
 
 ---
 
 ## 4. ROI Tracking & Drift Correction
 
-*(Planned — phase cross-correlation registration and circular ROI masks centered at `LaserCoordinate` targets configured via `KineticsConfig`.)*
+*(Planned — rigid 2D nuclear registration $T_t \in SE(2)$ on `aux` with vector forward-transformation of masks/ROIs onto native `raw` frames, plus `Ch1` Z-drift QC in `registration.py`.)*
 
 ---
 
 ## 5. Intensity Measurement & Normalization
 
-Double-normalization of foci intensity against whole-nucleus fluorescence and background:
+Depletion-free double normalization of ROI intensity against whole-nucleus fluorescence (including the ROI, conserving total nuclear protein mass) and pre-bleach baseline:
 
-$$I_{\text{norm}}(t) = \frac{I_{\text{foci}}(t) - I_{\text{bg}}(t)}{I_{\text{nuc}}(t) - I_{\text{bg}}(t)}$$
+$$I_{\text{norm}}(t) = \frac{I_{\text{ROI}}(t) - I_{\text{bg}}(t)}{I_{\text{nuc}}(t) - I_{\text{bg}}(t)} \Bigg/ \left\langle \frac{I_{\text{ROI}} - I_{\text{bg}}}{I_{\text{nuc}} - I_{\text{bg}}} \right\rangle_{t_{\text{pre}}}$$
 
-*(Implementation in `kinetics.py` in progress.)*
+*(Full implementation with SNR-gated tracking, radial profiles, and dual-track morphology in `kinetics.py` planned next.)*
 
 ---
 
@@ -99,7 +112,7 @@ $$I_{\text{norm}}(t) = \frac{I_{\text{foci}}(t) - I_{\text{bg}}(t)}{I_{\text{nuc
 All analysis parameters are encapsulated in `PipelineConfig` (composed of `SegmentationConfig`, `KineticsConfig`, `PreprocessingConfig`, and `OutputConfig`) backed by `config/default_config.yaml`. Every pipeline run serializes a timestamped copy of the active `PipelineConfig` (`cfg.to_yaml(output_dir / "config_used.yaml")`) alongside output tables and figures, ensuring full parameter provenance. Input file integrity can be verified via SHA-256 digests (`compute_file_hash`).
 
 ### 7.2 Dataset Inventory Cataloging (`catalog_lif_files`)
-`focipy.io_utils.catalog_lif_files()` recursively scans raw data directories (`data/raw`) and compiles a 46-column CSV table (`data/processed/raw_series_catalog.csv`) capturing protein group, acquisition date/time, merged series indices, dimensions, frame counts per phase, pixel size, field of view, phase intervals (`pb1_interval_s`, `pb2_interval_s`), number of irradiated cells, laser coordinates, bleach duration, laser wavelengths/powers, PMT detector gain, emission band, zoom, and protocol completion status.
+`focipy.io_utils.catalog_lif_files()` recursively scans raw data directories (`data/raw` or any subdirectory / `.lif` file) and compiles a 46-column CSV table (defaulting to `data/processed/catalog_<target>.csv`) capturing inferred protein group, experiment date, acquisition time, merged series indices, dimensions, frame counts per phase, pixel size, field of view, phase intervals (`pb1_interval_s`, `pb2_interval_s`), number of irradiated cells, laser coordinates, bleach duration, laser wavelengths/powers, PMT detector gain, emission band, zoom, and protocol completion status.
 
 ---
 

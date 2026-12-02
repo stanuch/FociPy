@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import struct
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
@@ -383,6 +384,88 @@ def _parse_frap(
     return _FrapSettings(pre_bleach, expected, points, bleach_nm, bleach_pct)
 
 
+_AOTF_WL_RE = re.compile(r"AOTF\s*\((\d+(?:\.\d+)?)\)")
+_PMT_CH_RE = re.compile(r"^PMT\s+(\d+)$")
+_OBJ_MAG_RE = re.compile(r"(\d+(?:\.\d+)?)\s*x", re.IGNORECASE)
+
+
+def _parse_flat_hardware_records(image_el: ET.Element) -> dict[str, Any]:
+    """Parse hardware metadata from flat Scanner/FilterSettingRecord entries.
+
+    Standard non-FRAP `xyt` and Mark & Find series in Leica LAS AF omit
+    `ATLConfocalSettingDefinition` and instead store scanner, AOTF laser,
+    PMT detector, spectral mirror, and objective settings in flat records.
+    """
+    hardware: dict[str, Any] = {}
+    for record in image_el.findall(".//ScannerSettingRecord"):
+        key, value = record.get("Identifier", ""), record.get("Variant", "")
+        if not value:
+            continue
+        if key == "dblZoom":
+            hardware["zoom"] = round(float(value), 2)
+        elif key == "dblPinholeAiry":
+            hardware["pinhole_airy"] = round(float(value), 2)
+        elif key == "nAverageLine":
+            hardware["line_average"] = int(float(value))
+
+    filters = image_el.findall(".//FilterSettingRecord")
+    active_pmt_ch: str | None = None
+    pmt_gains: dict[str, float] = {}
+    sp_bands: dict[str, dict[str, float]] = {}
+    primary_laser: tuple[int, float] | None = None
+    low_laser: tuple[int, float] | None = None
+
+    for rec in filters:
+        obj = rec.get("ObjectName", "")
+        attr = rec.get("Attribute", "")
+        val = rec.get("Variant", "")
+        desc = rec.get("Description", "")
+        if not val:
+            continue
+
+        if obj == "Scan Head" and attr == "Speed":
+            hardware["scan_speed_hz"] = int(float(val))
+        elif attr == "Objective":
+            if mag_match := _OBJ_MAG_RE.search(val):
+                hardware["magnification"] = round(float(mag_match.group(1)), 1)
+        elif "AOTF" in obj and attr == "Intensity":
+            intensity = float(val)
+            if intensity > 0:
+                if wl_match := _AOTF_WL_RE.search(desc):
+                    pair = (int(float(wl_match.group(1))), round(intensity, 2))
+                    if "Low" in obj:
+                        low_laser = low_laser or pair
+                    else:
+                        primary_laser = primary_laser or pair
+        elif pmt_match := _PMT_CH_RE.match(obj):
+            ch = pmt_match.group(1)
+            if attr == "State" and val.lower() == "active" and active_pmt_ch is None:
+                active_pmt_ch = ch
+            elif attr == "HighVoltage":
+                pmt_gains[ch] = round(float(val), 1)
+        elif obj.startswith("SP Mirror Channel ") and attr == "Wavelength":
+            ch = obj.removeprefix("SP Mirror Channel ").strip()
+            if "(left)" in desc:
+                sp_bands.setdefault(ch, {})["left"] = float(val)
+            elif "(right)" in desc:
+                sp_bands.setdefault(ch, {})["right"] = float(val)
+
+    chosen_laser = primary_laser or low_laser
+    if chosen_laser is not None:
+        hardware["imaging_laser_nm"], hardware["imaging_laser_pct"] = chosen_laser
+
+    if active_pmt_ch is not None:
+        if active_pmt_ch in pmt_gains:
+            hardware["detector_gain_v"] = pmt_gains[active_pmt_ch]
+        band = sp_bands.get(active_pmt_ch, {})
+        if "left" in band and "right" in band:
+            hardware["emission_band_nm"] = (
+                f"{round(band['left'])}-{round(band['right'])}"
+            )
+
+    return hardware
+
+
 def _parse_hardware(
     image_el: ET.Element, parent_el: ET.Element | None = None
 ) -> dict[str, Any]:
@@ -399,18 +482,7 @@ def _parse_hardware(
             settings = parent_el.find("./Attachment//ATLConfocalSettingDefinition")
 
     if settings is None:
-        # Some exports have no ATL block, only flat ScannerSettingRecord entries.
-        for record in image_el.findall(".//ScannerSettingRecord"):
-            key, value = record.get("Identifier", ""), record.get("Variant", "")
-            if not value:
-                continue
-            if key == "dblZoom":
-                hardware["zoom"] = round(float(value), 2)
-            elif key == "dblPinholeAiry":
-                hardware["pinhole_airy"] = round(float(value), 2)
-            elif key == "nAverageLine":
-                hardware["line_average"] = int(float(value))
-        return hardware
+        return _parse_flat_hardware_records(image_el)
 
     if zoom := settings.get("Zoom"):
         hardware["zoom"] = round(float(zoom), 2)
@@ -446,12 +518,14 @@ def _parse_hardware(
                     f"{round(float(left))}-{round(float(right))}"
                 )
 
-    for line in settings.findall("./AotfList/Aotf/LaserLineSetting"):
-        intensity = float(line.get("IntensityDev", 0) or 0)
-        if intensity > 0:
-            hardware["imaging_laser_nm"] = int(float(line.get("LaserLine", 0) or 0))
-            hardware["imaging_laser_pct"] = round(intensity, 2)
-            break
+    aotf_lines = settings.findall("./AotfList/Aotf/LaserLineSetting")
+    for attr in ("IntensityDev", "IntensityLowDev"):
+        for line in aotf_lines:
+            intensity = float(line.get(attr, 0) or 0)
+            if intensity > 0:
+                hardware["imaging_laser_nm"] = int(float(line.get("LaserLine", 0) or 0))
+                hardware["imaging_laser_pct"] = round(intensity, 2)
+                return hardware
     return hardware
 
 
@@ -746,16 +820,76 @@ def _classify_series(series: LifSeriesMetadata) -> tuple[str, str]:
     return "FRAP_timelapse", "complete"
 
 
+_DATE_DIR_RE = re.compile(r"^\d{4}[-_]\d{2}[-_]\d{2}$")
+_ISO_MARKER_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_[^_]+_([^_]+)_")
+_GENERIC_DIR_NAMES = {"", "raw", "data", "processed", "tmp", "temp"}
+
+
+def _infer_protein_group(lif_path: Path, root_dir: Path) -> str:
+    """Infer the biological group directory, skipping YYYY-MM-DD date folders."""
+    resolved_lif = lif_path.resolve()
+    resolved_root = root_dir.resolve()
+    cur = resolved_lif.parent
+
+    while cur != cur.parent and _DATE_DIR_RE.match(cur.name):
+        cur = cur.parent
+
+    is_in_scope = (
+        resolved_root.is_file()
+        or cur == resolved_root
+        or resolved_root in cur.parents
+        or _DATE_DIR_RE.match(resolved_root.name) is not None
+    )
+    if is_in_scope and cur.name.lower() not in _GENERIC_DIR_NAMES:
+        return cur.name
+
+    match = _ISO_MARKER_RE.match(lif_path.name)
+    if match:
+        return match.group(1)
+    return "root"
+
+
+def default_catalog_output_path(
+    root_dir: str | Path,
+    include_static: bool = False,
+    output_dir: str | Path = Path("data/processed"),
+) -> Path:
+    """Build a descriptive, non-colliding default CSV path for `focipy catalog`."""
+    target = Path(root_dir).resolve()
+    if target.is_file():
+        label = target.stem
+    elif (
+        _DATE_DIR_RE.match(target.name)
+        and target.parent.name.lower() not in _GENERIC_DIR_NAMES
+    ):
+        label = f"{target.parent.name}_{target.name}"
+    else:
+        label = target.name or "catalog"
+
+    safe_label = re.sub(r"[^A-Za-z0-9._-]+", "_", label).strip("_") or "catalog"
+    suffix = "_all" if include_static else ""
+    return Path(output_dir) / f"catalog_{safe_label}{suffix}.csv"
+
+
 def _catalog_row(
-    series: LifSeriesMetadata, lif_path: Path, relative_file: Path
+    series: LifSeriesMetadata,
+    lif_path: Path,
+    relative_file: Path,
+    root_dir: Path,
 ) -> dict[str, Any]:
-    # Expected layout: <protein>/<YYYY-MM-DD>/<file>.lif
-    path_parts = relative_file.parts
-    protein_group = path_parts[0] if len(path_parts) > 1 else "root"
+    protein_group = _infer_protein_group(lif_path, root_dir)
     if series.acquisition_datetime:
         experiment_date = series.acquisition_datetime[:10]
+        acquisition_time = (
+            series.acquisition_datetime[11:19]
+            if len(series.acquisition_datetime) >= 19
+            else ""
+        )
     else:
-        experiment_date = path_parts[1] if len(path_parts) > 2 else ""
+        experiment_date = (
+            lif_path.parent.name if _DATE_DIR_RE.match(lif_path.parent.name) else ""
+        )
+        acquisition_time = ""
 
     series_type, status = _classify_series(series)
     fov = (
@@ -769,7 +903,7 @@ def _catalog_row(
     return {
         "protein_group": protein_group,
         "experiment_date": experiment_date,
-        "acquisition_datetime": series.acquisition_datetime,
+        "acquisition_time": acquisition_time,
         "file_name": lif_path.name,
         "file_path": str(relative_file),
         "series_index": series.index,
@@ -847,7 +981,9 @@ def catalog_lif_files(
             only_timelapse=only_timelapse,
             merge_pb_series=merge_pb_series,
         )
-        rows.extend(_catalog_row(s, lif_path, relative_file) for s in series_list)
+        rows.extend(
+            _catalog_row(s, lif_path, relative_file, root_dir) for s in series_list
+        )
 
     df = pd.DataFrame(rows)
     if output_csv is not None:

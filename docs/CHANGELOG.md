@@ -5,6 +5,42 @@ All notable changes to the **FociPy** project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-01
+
+### Added
+
+- **Stage 1: Dual-track RAW/AUX preprocessing & QC (`src/focipy/preprocessing.py`)**:
+  - `preprocess_timelapse()` and `PreprocessedSeries` enforcing the *Never Mutate RAW* rule: isolates untouched fluorescence pixels into a read-only `(T, Y, X)` `raw` array, builds a separate 2D-smoothed `float32` `aux` track in physical units (`gaussian_sigma_um`, optional 3×3 median filter, zero temporal smoothing across `T`), and preserves the read-only transmitted-light channel (`Ch1`) for axial Z-drift QC.
+  - `check_saturation()` (`SaturationReport`) quantifying detector saturation (`I >= 2^b - 1`) globally or inside arbitrary spatial/spatio-temporal masks (`qc_saturated`).
+  - `check_black_frames()` (`BlackFrameReport`) detecting empty all-zero frames from aborted Leica LAS AF acquisitions (`qc_black_frames`, `first_black_frame`, `black_frame_indices`).
+  - `build_pre_bleach_reference()` computing a robust pixel-wise median pre-irradiation reference image from `t_pre` frames, and `ensure_tcyx()` array shape normalization.
+- **Stage 2: Static pre-bleach nuclear, endogenous-foci, and background segmentation (`src/focipy/segmentation.py`)**:
+  - `segment_series()` and `SegmentationResult` operating on the pre-bleach `Ch0` reference image (no DAPI staining required).
+  - `detect_endogenous_foci()`: per-nucleus robust `median + k * MAD` detection and Winsorizing of pre-existing bright nuclear bodies (e.g., G1 53BP1-NB) before nuclear thresholding and free-nucleoplasm estimation.
+  - `segment_nuclei_classic()` (Li/Otsu thresholding on 99.5%-clipped intensities, nucleoli hole-filling, morphological opening, smoothed EDT Watershed splitting, physical area filtering in `µm²`) plus optional `segment_nuclei_cellpose()`.
+  - `compute_background_mask()`: conservative background mask combining foreground objects with a low-threshold detector (`median + max(3.0 * MAD, 1.5)` ADC floor to prevent MAD collapse on low-offset 8-bit frames), exact Euclidean `bg_dilation_um` buffer exclusion, and `crowded_fov` QC flag (`< 5%` clean background).
+  - `assign_rois_to_nuclei()`: maps Leica `LaserCoordinate` targets to segmented nuclei, raises `qc_outside_nucleus` and `qc_preexisting_focus_at_roi` flags, and identifies un-irradiated non-border `control_nucleus_ids`.
+- **Viewer & CLI upgrades (`src/focipy/visualization.py`, `src/focipy/__main__.py`)**:
+  - Multi-series browser with a channel-synchronized **Series Gallery** thumbnail dock widget (`[` / `]` navigation), multi-series selector (`-s 3 9 14` or `-s 3,9,14`), and side-by-side `--grid` comparison mode.
+  - `--segment` flag in `focipy view` overlaying `Nuclei Labels`, `Endogenous Foci t_pre`, and `Background Mask` layers in Napari with visibility state persisted across series switches.
+- **Standardized dataset organization & inventory (`docs/DATA_INVENTORY.md`)**:
+  - Reorganized and renamed all 35 raw `.lif`/`.maf` files (~21 GB, 296 indexed timelapse series across XRCC1, 53BP1, WWE, external controls, and calibration sets) to an ISO-8601/FAIR ASCII naming scheme.
+- **Expanded automated test suite**:
+  - Added `tests/test_preprocessing.py`, `tests/test_segmentation.py`, and `tests/test_visualization.py` (29 total unit and real-data integration tests).
+
+### Fixed
+
+- **Non-FRAP hardware XML metadata recovery (`io_utils.py`)**:
+  - Added `_parse_flat_hardware_records()` fallback for standard `xyt` / Mark & Find series that lack an `ATLConfocalSettingDefinition` block, recovering `imaging_laser_nm`, `imaging_laser_pct`, `detector_gain_v`, `emission_band_nm`, `scan_speed_hz`, and `magnification` from `FilterSettingRecord` entries (reducing missing hardware fields across all 296 cataloged series to `0%`), and added `IntensityLowDev` fallback for ATL AOTF records.
+- **Catalog metadata & output naming (`io_utils.py`, `__main__.py`)**:
+  - Fixed `protein_group` inference in `catalog_lif_files()` so scanning subdirectories (`data/raw/XRCC1`, `data/raw/XRCC1/2026-02-26`, or a single `.lif` file) skips `YYYY-MM-DD` date folders and resolves the true biological group (`XRCC1`, `53BP1`, `H2A`, etc.).
+  - Replaced redundant `acquisition_datetime` CSV column with `acquisition_time` (`HH:MM:SS`) alongside `experiment_date` (`YYYY-MM-DD`) so the date is no longer duplicated.
+  - Derived non-colliding default CSV filenames (`data/processed/catalog_<target>[_all].csv`) when `-o` is omitted so cataloging different folders or files does not overwrite previous exports.
+- Replaced deprecated `skimage.morphology.binary_opening` calls with `skimage.morphology.opening` for `scikit-image >= 0.26` compatibility.
+- Narrowed `scipy.ndimage` and `skimage.measure.label` union return types with `np.asarray(..., dtype=...)` in `segmentation.py` to eliminate Pylance static type warnings.
+
+---
+
 ## [0.4.1] - 2026-11-25
 
 ### Changed

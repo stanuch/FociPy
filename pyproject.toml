@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "focipy"
-version = "0.4.1"
+dynamic = ["version"]
 description = "Automated kinetics analysis of DNA repair protein recruitment at laser-induced damage sites."
 readme = "README.md"
 license = {text = "MIT"}
@@ -35,6 +35,9 @@ napari = ["napari[all]>=0.4"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "focipy.__version__"}
 
 [project.scripts]
 focipy = "focipy.__main__:main"

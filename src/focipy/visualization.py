@@ -23,12 +23,15 @@ from typing import Any
 
 import numpy as np
 
+from focipy.config import PipelineConfig
 from focipy.io_utils import (
     LifSeriesMetadata,
     find_series,
     load_lif_series,
     parse_lif_metadata,
 )
+from focipy.preprocessing import preprocess_timelapse
+from focipy.segmentation import SegmentationResult, segment_series
 
 logger = logging.getLogger(__name__)
 
@@ -45,9 +48,7 @@ _LABEL_OFFSET = np.array([-10, 12])
 _THUMBNAIL_FRAMES_AFTER_BLEACH = 5
 
 
-# ---------------------------------------------------------------------------
 # Formatting helpers
-# ---------------------------------------------------------------------------
 
 
 def _pixel_size_label(meta: LifSeriesMetadata) -> str:
@@ -139,9 +140,7 @@ def _series_thumbnail_caption(meta: LifSeriesMetadata) -> str:
     return f"[{meta.index_label}] {short_name}\n{meta.size_t} fr | {rois}"
 
 
-# ---------------------------------------------------------------------------
 # Series selection
-# ---------------------------------------------------------------------------
 
 
 def _parse_series_selectors(
@@ -261,9 +260,7 @@ def list_lif_series(
     return series_list
 
 
-# ---------------------------------------------------------------------------
 # Physical scale
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -318,9 +315,46 @@ class _DisplayScale:
         return (0.0, size_x * self.x_nm, size_y * self.y_nm, 0.0)
 
 
-# ---------------------------------------------------------------------------
 # Napari
-# ---------------------------------------------------------------------------
+
+
+def _add_segmentation_layers(
+    viewer: Any,
+    seg: SegmentationResult,
+    meta: LifSeriesMetadata,
+    nuclei_visible: bool = True,
+    endo_visible: bool = True,
+    bg_visible: bool = False,
+) -> dict[str, Any]:
+    """Overlay Stage 2 nuclear, endogenous-foci, and background masks in Napari."""
+    scale_kwargs = _DisplayScale.for_series(meta).napari_kwargs(with_time_axis=False)
+    layers: dict[str, Any] = {"nuclei": None, "endo": None, "bg": None}
+
+    layers["nuclei"] = viewer.add_labels(
+        seg.nuclei_labels,
+        name=f"Nuclei Labels (n={seg.n_nuclei})",
+        opacity=0.35,
+        visible=nuclei_visible,
+        **scale_kwargs,
+    )
+
+    if np.any(seg.endogenous_mask):
+        layers["endo"] = viewer.add_labels(
+            seg.endogenous_mask.astype(np.uint8) * 3,
+            name=f"Endogenous Foci t_pre ({int(seg.endogenous_mask.sum())} px)",
+            opacity=0.65,
+            visible=endo_visible,
+            **scale_kwargs,
+        )
+
+    layers["bg"] = viewer.add_labels(
+        seg.background_mask.astype(np.uint8) * 2,
+        name=f"Background Mask ({seg.background_mask.mean() * 100:.0f}%)",
+        opacity=0.25,
+        visible=bg_visible,
+        **scale_kwargs,
+    )
+    return layers
 
 
 def _import_napari() -> Any:
@@ -642,6 +676,9 @@ class _BrowserState:
     channel_colormaps: list[str]
     laser_visible: bool = True
     roi_visible: bool = True
+    nuclei_visible: bool = True
+    endo_visible: bool = True
+    bg_visible: bool = False
     # True while layers are being replaced. Removing and adding layers fires
     # visibility/colormap events, which must not overwrite the user's settings.
     loading: bool = False
@@ -658,6 +695,8 @@ def browse_lif_in_napari(
     channel_names: Sequence[str] = DEFAULT_CHANNEL_NAMES,
     channel_colormaps: Sequence[str] = DEFAULT_CHANNEL_COLORMAPS,
     thumb_size: int = 96,
+    show_segmentation: bool = False,
+    config: PipelineConfig | None = None,
     run: bool = True,
 ) -> Any:
     """Napari window that shows one series at a time, with a thumbnail gallery.
@@ -800,6 +839,39 @@ def browse_lif_in_napari(
                 roi_visible=state.roi_visible,
             )
             sync_layers_to_state(layers)
+
+            if show_segmentation:
+                cfg_seg = config if config is not None else PipelineConfig()
+                preproc = preprocess_timelapse(frames, config=cfg_seg, meta=meta)
+                seg = segment_series(
+                    preproc,
+                    config=cfg_seg,
+                    laser_coordinates=meta.laser_coordinates,
+                )
+                seg_layers = _add_segmentation_layers(
+                    viewer,
+                    seg,
+                    meta,
+                    nuclei_visible=state.nuclei_visible,
+                    endo_visible=state.endo_visible,
+                    bg_visible=state.bg_visible,
+                )
+                for key, attr in (
+                    ("nuclei", "nuclei_visible"),
+                    ("endo", "endo_visible"),
+                    ("bg", "bg_visible"),
+                ):
+                    seg_lyr = seg_layers.get(key)
+                    if seg_lyr is not None:
+
+                        def _store_seg_vis(
+                            a: str = attr, lyr: Any = seg_lyr
+                        ) -> None:
+                            setattr(state, a, bool(lyr.visible))
+
+                        seg_lyr.events.visible.connect(
+                            on_layer_change(_store_seg_vis, refresh_gallery=False)
+                        )
 
             viewer.title = (
                 f"FociPy ({position + 1}/{n_series}) — [{meta.index_label}] "
@@ -991,9 +1063,7 @@ def view_grid_in_napari(
     return viewer
 
 
-# ---------------------------------------------------------------------------
 # Matplotlib
-# ---------------------------------------------------------------------------
 
 
 def _keep_widgets_alive(fig: Any, *widgets: Any) -> None:
@@ -1316,9 +1386,7 @@ def view_grid_in_matplotlib(
     return fig
 
 
-# ---------------------------------------------------------------------------
 # Entry point
-# ---------------------------------------------------------------------------
 
 
 def view_lif_series(
@@ -1330,6 +1398,8 @@ def view_lif_series(
     grid: bool = False,
     include_static: bool = False,
     protein_channel: int = 0,
+    show_segmentation: bool = False,
+    config: PipelineConfig | None = None,
 ) -> Any:
     """Load and display one or more series from a `.lif` file.
 
@@ -1382,8 +1452,17 @@ def view_lif_series(
             protein_channel=protein_channel,
         )
 
-    browser = browse_lif_in_napari if use_napari else browse_lif_in_matplotlib
-    return browser(
+    if use_napari:
+        return browse_lif_in_napari(
+            path,
+            selected,
+            initial_idx=start,
+            roi_radius_um=roi_radius_um,
+            merge_pb_series=merge_pb_series,
+            show_segmentation=show_segmentation,
+            config=config,
+        )
+    return browse_lif_in_matplotlib(
         path,
         selected,
         initial_idx=start,

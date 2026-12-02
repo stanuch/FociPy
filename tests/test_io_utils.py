@@ -7,7 +7,9 @@ import numpy as np
 import pytest
 
 from focipy.io_utils import (
+    catalog_lif_files,
     compute_file_hash,
+    default_catalog_output_path,
     extract_lif_xml,
     find_images,
     find_series,
@@ -165,3 +167,115 @@ def test_real_lif_file_parsing_and_loading() -> None:
     for coord in meta.laser_coordinates:
         assert 0 <= coord.x_px < meta.size_x
         assert 0 <= coord.y_px < meta.size_y
+
+
+def test_catalog_protein_group_time_split_and_output_names(tmp_path: Path) -> None:
+    """protein_group skips date folders, time splits from date, outputs don't clash."""
+    sample_xml = (
+        '<?xml version="1.0"?>'
+        '<LMSDataContainerHeader Version="2">'
+        '<Element Name="Project"><Children>'
+        '<Element Name="Cell01"><Children>'
+        '<Element Name="FRAP Series01"><Data><Image>'
+        "<ImageDescription><Dimensions>"
+        '<DimensionDescription DimID="1" NumberOfElements="64" '
+        'Length="6.4e-6" Unit="m"/>'
+        '<DimensionDescription DimID="2" NumberOfElements="64" '
+        'Length="6.4e-6" Unit="m"/>'
+        '<DimensionDescription DimID="4" NumberOfElements="3" Length="20.0" Unit="s"/>'
+        "</Dimensions></ImageDescription>"
+        "<TimeStampList>"
+        '<TimeStamp HighInteger="31234567" LowInteger="0"/>'
+        '<TimeStamp HighInteger="31234567" LowInteger="100000000"/>'
+        '<TimeStamp HighInteger="31234567" LowInteger="200000000"/>'
+        "</TimeStampList>"
+        "</Image></Data></Element>"
+        "</Children></Element></Children></Element></LMSDataContainerHeader>"
+    )
+    raw_dir = tmp_path / "raw"
+    date_dir = raw_dir / "XRCC1" / "2026-02-26"
+    date_dir.mkdir(parents=True)
+    lif_path = date_dir / "2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif"
+    lif_path.write_bytes(_build_synthetic_lif_bytes(sample_xml))
+
+    # Scanning root, protein dir, date dir, or single file must all give "XRCC1"
+    for target in (raw_dir, raw_dir / "XRCC1", date_dir, lif_path):
+        df = catalog_lif_files(target)
+        assert len(df) == 1
+        assert df.loc[0, "protein_group"] == "XRCC1"
+        assert "acquisition_time" in df.columns
+        assert "acquisition_datetime" not in df.columns
+        assert len(str(df.loc[0, "experiment_date"])) == 10
+        assert len(str(df.loc[0, "acquisition_time"])) == 8
+
+    # Default output names are distinct per scanned directory / file
+    out_raw = default_catalog_output_path(raw_dir)
+    out_xrcc1 = default_catalog_output_path(raw_dir / "XRCC1")
+    out_date = default_catalog_output_path(date_dir)
+    out_file = default_catalog_output_path(lif_path)
+    out_static = default_catalog_output_path(raw_dir / "XRCC1", include_static=True)
+
+    assert out_raw.name == "catalog_raw.csv"
+    assert out_xrcc1.name == "catalog_XRCC1.csv"
+    assert out_date.name == "catalog_XRCC1_2026-02-26.csv"
+    assert out_file.name == "catalog_2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.csv"
+    assert out_static.name == "catalog_XRCC1_all.csv"
+    assert len({out_raw, out_xrcc1, out_date, out_file, out_static}) == 5
+
+
+def test_parse_non_atl_flat_hardware_records(tmp_path: Path) -> None:
+    """Non-FRAP xyt series parse laser, PMT gain, emission band, speed, and mag."""
+    sample_xml = (
+        '<?xml version="1.0"?>'
+        '<LMSDataContainerHeader Version="2">'
+        '<Element Name="Project"><Children>'
+        '<Element Name="Pos001_S003"><Data><Image>'
+        "<ImageDescription><Dimensions>"
+        '<DimensionDescription DimID="1" NumberOfElements="512" '
+        'Length="3.07e-5" Unit="m"/>'
+        '<DimensionDescription DimID="2" NumberOfElements="512" '
+        'Length="3.07e-5" Unit="m"/>'
+        '<DimensionDescription DimID="4" NumberOfElements="15" Length="900" Unit="s"/>'
+        "</Dimensions></ImageDescription>"
+        '<Attachment Name="HardwareSettingList"><HardwareSetting>'
+        "<ScannerSetting>"
+        '<ScannerSettingRecord Identifier="dblZoom" Variant="8"/>'
+        '<ScannerSettingRecord Identifier="dblPinholeAiry" Variant="3.0"/>'
+        '<ScannerSettingRecord Identifier="nAverageLine" Variant="2"/>'
+        "</ScannerSetting>"
+        "<FilterSetting>"
+        '<FilterSettingRecord ObjectName="Visible AOTF-8" Attribute="Intensity" '
+        'Variant="30.0" Description="AOTF (514)"/>'
+        '<FilterSettingRecord ObjectName="PMT 3" Attribute="State" Variant="Active"/>'
+        '<FilterSettingRecord ObjectName="PMT 3" Attribute="HighVoltage" '
+        'Variant="905.0"/>'
+        '<FilterSettingRecord ObjectName="SP Mirror Channel 3" '
+        'Attribute="Wavelength" Variant="541.7" '
+        'Description="SP Mirror Channel 3 (left)"/>'
+        '<FilterSettingRecord ObjectName="SP Mirror Channel 3" '
+        'Attribute="Wavelength" Variant="706.1" '
+        'Description="SP Mirror Channel 3 (right)"/>'
+        '<FilterSettingRecord ObjectName="Scan Head" Attribute="Speed" '
+        'Variant="100"/>'
+        '<FilterSettingRecord ObjectName="DMI6000 Turret" Attribute="Objective" '
+        'Variant="HCX PL APO CS  63.0x1.40 OIL  UV"/>'
+        "</FilterSetting>"
+        "</HardwareSetting></Attachment>"
+        "</Image></Data></Element>"
+        "</Children></Element></LMSDataContainerHeader>"
+    )
+    lif_path = tmp_path / "multifov.lif"
+    lif_path.write_bytes(_build_synthetic_lif_bytes(sample_xml))
+
+    series = parse_lif_metadata(lif_path)
+    assert len(series) == 1
+    meta = series[0]
+    assert meta.imaging_laser_nm == 514
+    assert meta.imaging_laser_pct == pytest.approx(30.0)
+    assert meta.detector_gain_v == pytest.approx(905.0)
+    assert meta.emission_band_nm == "542-706"
+    assert meta.scan_speed_hz == 100
+    assert meta.magnification == pytest.approx(63.0)
+    assert meta.zoom == pytest.approx(8.0)
+    assert meta.pinhole_airy == pytest.approx(3.0)
+    assert meta.line_average == 2

@@ -7,11 +7,11 @@ from pathlib import Path
 
 from focipy import __version__
 from focipy.config import PipelineConfig
-from focipy.io_utils import catalog_lif_files
+from focipy.io_utils import catalog_lif_files, default_catalog_output_path
 from focipy.visualization import list_lif_series, view_lif_series
 
 HELP_OVERVIEW = f"""\
-focipy v{__version__} — DNA repair protein recruitment kinetics at laser-damage sites
+FociPy v{__version__} — DNA repair protein recruitment kinetics at laser-damage sites
 
 USAGE
   focipy <command> [options] [arguments]
@@ -35,13 +35,14 @@ COMMAND OPTIONS
   focipy view <file.lif>
     -s, --series SERIES ...  One or more series indices/names (e.g. -s 3 9 14 or 3,9,14)
     --grid                   Display multiple selected series side-by-side in a grid
+    --segment                Overlay nuclear, endogenous foci, and background masks
     --include-static         Include single-frame static images (T = 1) in browser
     -c, --config FILE        YAML config path (reads roi_radius_um, protein_channel)
     --backend BACKEND        Viewer backend: auto, napari, matplotlib [auto]
     --no-merge               Do not merge FRAP Series with FRAP Pb2/Pb3 phases
 
   focipy catalog [dir]
-    -o, --output FILE        Output CSV path [data/processed/raw_series_catalog.csv]
+    -o, --output FILE        Output CSV path [data/processed/catalog_<target>.csv]
     --include-static         Include single-frame static images (T = 1)
     --no-merge               Keep FRAP Series and Pb2/Pb3 as separate rows
 
@@ -60,8 +61,9 @@ EXAMPLES
   focipy view data/raw/XRCC1/2026-02-26/2026-02-26_HeLa_mRFP-XRCC1_488nm_12uJ.lif \\
       -s "12uJ_05" --backend matplotlib
 
-  # Generate a CSV inventory of all timelapse series across data/raw
-  focipy catalog data/raw -o data/processed/raw_series_catalog.csv
+  # Generate a CSV inventory (auto-named per scanned directory/file)
+  focipy catalog data/raw
+  focipy catalog data/raw/XRCC1/2026-02-26
 
 Run 'focipy help <command>' or 'focipy <command> --help' for command-specific options.\
 """
@@ -87,7 +89,7 @@ def _build_parser() -> tuple[
         "-V",
         "--version",
         action="version",
-        version=f"focipy {__version__}",
+        version=f"FociPy {__version__}",
         help="Show program version and exit",
     )
 
@@ -191,6 +193,11 @@ def _build_parser() -> tuple[
         help="Display multiple selected series side-by-side in a grid layout",
     )
     view_parser.add_argument(
+        "--segment",
+        action="store_true",
+        help="Overlay Stage 2 nuclear, endogenous foci, and background masks (Napari)",
+    )
+    view_parser.add_argument(
         "--include-static",
         action="store_true",
         help="Include single-frame static images (T = 1) in the series browser",
@@ -227,7 +234,8 @@ def _build_parser() -> tuple[
         epilog=(
             "EXAMPLES\n"
             "  focipy catalog\n"
-            "  focipy catalog data/raw -o data/processed/raw_series_catalog.csv\n"
+            "  focipy catalog data/raw/XRCC1\n"
+            "  focipy catalog data/raw/XRCC1/2026-02-26\n"
             "  focipy catalog data/raw --include-static "
             "-o data/processed/all_series.csv"
         ),
@@ -245,9 +253,9 @@ def _build_parser() -> tuple[
         "-o",
         "--output",
         type=Path,
-        default=Path("data/processed/raw_series_catalog.csv"),
+        default=None,
         metavar="FILE",
-        help="Output CSV file path (default: data/processed/raw_series_catalog.csv)",
+        help=("Output CSV file path (default: data/processed/catalog_<target>.csv)"),
     )
     cat_parser.add_argument(
         "--include-static",
@@ -299,18 +307,27 @@ def main() -> None:
             grid=args.grid,
             include_static=args.include_static,
             protein_channel=cfg.protein_channel,
+            show_segmentation=args.segment,
+            config=cfg,
         )
     elif args.command == "catalog":
+        out_path = (
+            args.output
+            if args.output is not None
+            else default_catalog_output_path(
+                args.root_dir, include_static=args.include_static
+            )
+        )
         df = catalog_lif_files(
             args.root_dir,
-            output_csv=args.output,
+            output_csv=out_path,
             only_timelapse=not args.include_static,
             merge_pb_series=not args.no_merge,
         )
         n_files = df["file_name"].nunique() if not df.empty else 0
         print(
             f"Catalog exported: {len(df)} series across {n_files} .lif files "
-            f"-> {args.output}"
+            f"-> {out_path}"
         )
 
 
